@@ -3,3 +3,5 @@
 # Alpha Vantage doesn't carry. Everything in this repository is public.
 XGRO.TO
 VSP.TO
+VCN.TO
+VFV.TO

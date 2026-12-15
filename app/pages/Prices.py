@@ -156,6 +156,9 @@ if rep:
     if rep.get("limit"):
         st.warning(rep["limit"] + (" The rest will update tomorrow." if "used up" in rep["limit"] else ""))
     for sym, msg in (rep.get("errors") or {}).items():
+        msg = str(msg)
+        if "http" in msg or "XMLHttpRequest" in msg:   # older reports could hold an address with a key
+            msg = "Couldn't reach the price site."
         st.error(f"{sym}: {msg}")
 if not auto_symbols:
     st.info("Restore your Wealthsimple activities on the Backup page so the app knows your symbols.")

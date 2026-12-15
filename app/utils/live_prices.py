@@ -41,6 +41,8 @@ NIGHTLY_EVERY = 3 * 3600             # look for a newer file at most every 3 hou
 # (20 lookups a day, one year of daily closes).
 EODHD_API = "https://eodhd.com/api/eod/"
 EODHD_LIMIT = 20
+NIGHTLY_HINT = ("Alpha Vantage doesn't carry this symbol. Add it to prices/symbols.txt "
+                "in the repository so the nightly job prices it.")
 # Toronto market close (4 PM Eastern) in UTC, standard time. In summer this is
 # an hour late, which only delays the after-close refresh a little.
 CLOSE_UTC_HOUR = 21
@@ -109,13 +111,22 @@ def to_alpha_vantage(symbol: str) -> tuple[str, dict] | None:
 
 
 # ── HTTP (works in the browser and on a computer) ────────────────────────────
+class SourceUnreachable(RuntimeError):
+    """The request never got an answer (offline, or the site blocks browser apps)."""
+
+
 def _get_text(url: str) -> str:
-    if sys.platform == "emscripten":                # running in the browser
-        from pyodide.http import open_url
-        return open_url(url).read()
-    from urllib.request import urlopen
-    with urlopen(url, timeout=30) as r:
-        return r.read().decode()
+    # Errors never repeat the address: it can hold a key.
+    host = url.split("/")[2] if "://" in url else "the price site"
+    try:
+        if sys.platform == "emscripten":            # running in the browser
+            from pyodide.http import open_url
+            return open_url(url).read()
+        from urllib.request import urlopen
+        with urlopen(url, timeout=30) as r:
+            return r.read().decode()
+    except Exception:
+        raise SourceUnreachable(f"Couldn't reach {host}") from None
 
 
 def _get_json(params: dict) -> dict:
@@ -350,14 +361,15 @@ def refresh(symbols, force: bool = False, key: str | None = None) -> dict:
         info = meta["symbols"].setdefault(sym, {})
         last = info.get("eodhd")
         if not eod_key:
-            report["errors"][sym] = ("Alpha Vantage doesn't carry this symbol. Add it to "
-                                     "prices/symbols.txt for the nightly job, or save an "
-                                     "EODHD key above.")
+            report["errors"][sym] = NIGHTLY_HINT
             continue
         if (not force and last
                 and datetime.fromisoformat(last).date() == _now().date()
                 and not _needs_daily({"symbols": {sym: {"daily": last}}}, sym)):
             report["up_to_date"].append(sym)
+            continue
+        if meta.get("eodhd_blocked") == _now().strftime("%Y-%m-%d") and not force:
+            report["errors"][sym] = NIGHTLY_HINT
             continue
         try:
             if _calls_today(meta, "eodhd_calls") >= EODHD_LIMIT:
@@ -372,6 +384,11 @@ def refresh(symbols, force: bool = False, key: str | None = None) -> dict:
             report["limit"] = str(e)
             _write_json(META_FILE, meta)
             break
+        except SourceUnreachable:
+            # EODHD doesn't answer calls made from inside a browser app.
+            meta["eodhd_blocked"] = _now().strftime("%Y-%m-%d")
+            info["eodhd"] = _now().isoformat()
+            report["errors"][sym] = NIGHTLY_HINT
         except Exception as e:
             info["eodhd"] = _now().isoformat()
             report["errors"][sym] = str(e)[:120]
