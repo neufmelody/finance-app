@@ -1,0 +1,5 @@
+# Symbols the nightly GitHub job fetches from Yahoo Finance, one per line,
+# written the Yahoo way (XGRO.TO for Toronto). Use this for symbols that
+# Alpha Vantage doesn't carry. Everything in this repository is public.
+XGRO.TO
+VSP.TO

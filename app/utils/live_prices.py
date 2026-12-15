@@ -19,6 +19,7 @@ Free-key limits (Alpha Vantage): 25 lookups a day, daily prices for the last
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
@@ -33,6 +34,13 @@ META_FILE = "data/price_meta.json"
 PRICES_FILE = "data/prices.csv"
 API = "https://www.alphavantage.co/query"
 DAILY_LIMIT = 25
+# Prices saved each night by the GitHub job (.github/workflows/prices.yml).
+NIGHTLY_URL = "https://neufmelody.github.io/finance-app/prices/nightly.csv"
+NIGHTLY_EVERY = 3 * 3600             # look for a newer file at most every 3 hours
+# Backup source for anything the two above can't price: EODHD's free key
+# (20 lookups a day, one year of daily closes).
+EODHD_API = "https://eodhd.com/api/eod/"
+EODHD_LIMIT = 20
 # Toronto market close (4 PM Eastern) in UTC, standard time. In summer this is
 # an hour late, which only delays the after-close refresh a little.
 CLOSE_UTC_HOUR = 21
@@ -66,6 +74,16 @@ def set_key(key: str) -> None:
     _write_json(SETTINGS_FILE, s)
 
 
+def get_eodhd_key() -> str:
+    return str(_read_json(SETTINGS_FILE).get("eodhd_key", "")).strip()
+
+
+def set_eodhd_key(key: str) -> None:
+    s = _read_json(SETTINGS_FILE)
+    s["eodhd_key"] = key.strip()
+    _write_json(SETTINGS_FILE, s)
+
+
 def auto_enabled() -> bool:
     return bool(_read_json(SETTINGS_FILE).get("auto_update", True))
 
@@ -91,16 +109,17 @@ def to_alpha_vantage(symbol: str) -> tuple[str, dict] | None:
 
 
 # ── HTTP (works in the browser and on a computer) ────────────────────────────
-def _get_json(params: dict) -> dict:
-    url = f"{API}?{urlencode(params)}"
+def _get_text(url: str) -> str:
     if sys.platform == "emscripten":                # running in the browser
         from pyodide.http import open_url
-        text = open_url(url).read()
-    else:
-        from urllib.request import urlopen
-        with urlopen(url, timeout=30) as r:
-            text = r.read().decode()
-    return json.loads(text)
+        return open_url(url).read()
+    from urllib.request import urlopen
+    with urlopen(url, timeout=30) as r:
+        return r.read().decode()
+
+
+def _get_json(params: dict) -> dict:
+    return json.loads(_get_text(f"{API}?{urlencode(params)}"))
 
 
 class LimitReached(Exception):
@@ -141,18 +160,53 @@ def _fetch(symbol: str, monthly: bool, key: str) -> pd.Series:
     return _series(_get_json(params))
 
 
+def to_eodhd(symbol: str) -> str | None:
+    """Yahoo-style symbol -> EODHD symbol (XGRO.TO stays, NVDA -> NVDA.US)."""
+    s = str(symbol).strip().upper()
+    if not s or s.startswith("__"):
+        return None
+    if s.endswith("=X") and len(s) == 8:
+        return s[:6] + ".FOREX"
+    if s.endswith(".NE"):
+        return s[:-3] + ".NEO"
+    if "." in s:
+        return s                                    # .TO, .V, .L … are the same
+    return s + ".US"
+
+
+def _fetch_eodhd(symbol: str, key: str) -> pd.Series:
+    start = (pd.Timestamp.today() - pd.Timedelta(days=370)).strftime("%Y-%m-%d")
+    url = (f"{EODHD_API}{to_eodhd(symbol)}?"
+           + urlencode({"api_token": key, "fmt": "json", "from": start}))
+    text = _get_text(url)
+    try:
+        rows = json.loads(text)
+    except Exception:
+        low = text.lower()
+        if "limit" in low:
+            raise LimitReached("Today's 20 free EODHD lookups are used up.")
+        if "unauth" in low or "token" in low:
+            raise LimitReached("EODHD didn't accept the key.")
+        raise RuntimeError("EODHD doesn't know this symbol")
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError("EODHD has no prices for this symbol")
+    s = pd.Series({r["date"]: float(r.get("close") or "nan") for r in rows}, dtype=float)
+    s.index = pd.to_datetime(s.index)
+    return s.sort_index().dropna()
+
+
 # ── bookkeeping ──────────────────────────────────────────────────────────────
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _calls_today(meta: dict) -> int:
-    return int(meta.get("calls", {}).get(_now().strftime("%Y-%m-%d"), 0))
+def _calls_today(meta: dict, which: str = "calls") -> int:
+    return int(meta.get(which, {}).get(_now().strftime("%Y-%m-%d"), 0))
 
 
-def _count_call(meta: dict) -> None:
+def _count_call(meta: dict, which: str = "calls") -> None:
     day = _now().strftime("%Y-%m-%d")
-    meta["calls"] = {day: _calls_today(meta) + 1}   # keep only today
+    meta[which] = {day: _calls_today(meta, which) + 1}   # keep only today
 
 
 def _needs_daily(meta: dict, symbol: str) -> bool:
@@ -190,21 +244,67 @@ def _frame(symbol: str, s: pd.Series) -> pd.DataFrame:
     return pd.DataFrame({"Date": s.index, "Symbol": symbol, "Close": s.values})
 
 
+# ── nightly file from the GitHub job ─────────────────────────────────────────
+def nightly_refresh(force: bool = False) -> dict:
+    """Load prices/nightly.csv from the app's website into this device's prices.
+
+    Returns {"symbols": [...], "latest": "YYYY-MM-DD" or None, "error": str or None}.
+    """
+    meta = _read_json(META_FILE)
+    info = meta.get("nightly", {})
+    last = info.get("checked")
+    if (not force and last
+            and (_now() - datetime.fromisoformat(last)).total_seconds() < NIGHTLY_EVERY):
+        return {"symbols": info.get("symbols", []), "latest": info.get("latest"), "error": None}
+    info["checked"] = _now().isoformat()
+    error = None
+    try:
+        df = pd.read_csv(io.StringIO(_get_text(NIGHTLY_URL)))
+        if not {"Date", "Symbol", "Close"} <= set(df.columns):
+            raise ValueError("the nightly price file has the wrong columns")
+        df["Symbol"] = df["Symbol"].astype(str).str.strip().str.upper()
+        df["Close"] = pd.to_numeric(df["Close"], errors="coerce")
+        df = df.dropna(subset=["Close"])
+        if not df.empty:
+            _save_prices(df)
+            info["symbols"] = sorted(df["Symbol"].unique().tolist())
+            info["latest"] = str(pd.to_datetime(df["Date"]).max().date())
+    except Exception as e:
+        error = f"Couldn't load the nightly prices yet ({str(e)[:80]})"
+    meta = _read_json(META_FILE)          # re-read: _save_prices doesn't touch it
+    meta["nightly"] = info
+    _write_json(META_FILE, meta)
+    return {"symbols": info.get("symbols", []), "latest": info.get("latest"), "error": error}
+
+
 # ── main entry points ────────────────────────────────────────────────────────
 def refresh(symbols, force: bool = False, key: str | None = None) -> dict:
     """Update prices for these Yahoo-style symbols. Returns a short report."""
     key = key or get_key()
-    report = {"updated": [], "up_to_date": [], "errors": {}, "limit": None}
-    if not key:
-        report["limit"] = "No Alpha Vantage key saved yet."
+    report = {"updated": [], "up_to_date": [], "errors": {}, "limit": None,
+              "nightly": [], "nightly_latest": None}
+    wanted = list(dict.fromkeys(str(s).strip().upper() for s in symbols))
+    nightly = nightly_refresh(force)
+    nightly_syms = set(nightly["symbols"])
+    report["nightly"] = [s for s in wanted if s in nightly_syms]
+    report["nightly_latest"] = nightly["latest"]
+    if nightly["error"] and force:
+        report["errors"]["Nightly prices"] = nightly["error"]
+    wanted = [s for s in wanted if s not in nightly_syms and to_alpha_vantage(s) is not None]
+    eod_key = get_eodhd_key()
+    if not key and not eod_key:
+        if wanted:
+            report["limit"] = "No Alpha Vantage key saved yet."
         return report
     meta = _read_json(META_FILE)
     meta.setdefault("symbols", {})
+    backup = []                       # symbols for EODHD
     global _last_call
-    for sym in dict.fromkeys(str(s).strip().upper() for s in symbols):
-        if to_alpha_vantage(sym) is None:
-            continue
+    for sym in wanted:
         info = meta["symbols"].setdefault(sym, {})
+        if not key or info.get("av_unknown"):
+            backup.append(sym)
+            continue
         jobs = []
         if force or _needs_daily(meta, sym):
             jobs.append(False)
@@ -237,10 +337,44 @@ def refresh(symbols, force: bool = False, key: str | None = None) -> dict:
             _write_json(META_FILE, meta)
             break
         except Exception as e:
-            report["errors"][sym] = str(e)[:120]
             info["daily"] = _now().isoformat()    # don't retry a bad symbol all day
             if "know this symbol" in str(e):
+                info["av_unknown"] = True         # stop asking Alpha Vantage for it
                 info["monthly"] = info.get("monthly") or "n/a"
+                backup.append(sym)            # EODHD, or a hint to add it to the nightly job
+                _write_json(META_FILE, meta)
+                continue
+            report["errors"][sym] = str(e)[:120]
+        _write_json(META_FILE, meta)
+    for sym in backup:
+        info = meta["symbols"].setdefault(sym, {})
+        last = info.get("eodhd")
+        if not eod_key:
+            report["errors"][sym] = ("Alpha Vantage doesn't carry this symbol. Add it to "
+                                     "prices/symbols.txt for the nightly job, or save an "
+                                     "EODHD key above.")
+            continue
+        if (not force and last
+                and datetime.fromisoformat(last).date() == _now().date()
+                and not _needs_daily({"symbols": {sym: {"daily": last}}}, sym)):
+            report["up_to_date"].append(sym)
+            continue
+        try:
+            if _calls_today(meta, "eodhd_calls") >= EODHD_LIMIT:
+                raise LimitReached("Today's 20 free EODHD lookups are used up.")
+            _count_call(meta, "eodhd_calls")
+            s = _fetch_eodhd(sym, eod_key)
+            info["eodhd"] = _now().isoformat()
+            if not s.empty:
+                _save_prices(_frame(sym, s))
+            report["updated"].append(sym)
+        except LimitReached as e:
+            report["limit"] = str(e)
+            _write_json(META_FILE, meta)
+            break
+        except Exception as e:
+            info["eodhd"] = _now().isoformat()
+            report["errors"][sym] = str(e)[:120]
         _write_json(META_FILE, meta)
     meta["last_report"] = {"at": _now().isoformat(), **report}
     _write_json(META_FILE, meta)
@@ -253,7 +387,7 @@ def auto_refresh(symbols) -> None:
         now = time.time()
         todo = [str(s).upper() for s in symbols
                 if now - _last_check.get(str(s).upper(), 0) > 1800]
-        if not todo or not get_key() or not auto_enabled():
+        if not todo or not auto_enabled():
             return
         _last_check.update({s: now for s in todo})
         refresh(todo)
@@ -265,5 +399,5 @@ def last_report() -> dict:
     return _read_json(META_FILE).get("last_report", {})
 
 
-def calls_used_today() -> int:
-    return _calls_today(_read_json(META_FILE))
+def calls_used_today(which: str = "calls") -> int:
+    return _calls_today(_read_json(META_FILE), which)

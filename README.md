@@ -44,6 +44,19 @@ dividends. Toronto symbols like `XEQT.TO` and exchange rates like `USDCAD=X`
 work as written. You can still type prices or paste `Date,Symbol,Close` lines
 on the same page.
 
+### Symbols Alpha Vantage doesn't carry (XGRO.TO, VSP.TO)
+
+A nightly GitHub job (`.github/workflows/prices.yml`) fetches daily closes from
+Yahoo Finance for the symbols listed in `prices/symbols.txt` and saves them to
+`prices/nightly.csv` on this site. The app downloads that file, so these
+symbols need no key and no lookups. It runs weeknights at 22:30 UTC; to run it
+now, open the repo's **Actions** tab → **Nightly prices** → **Run workflow**.
+To add a symbol, edit `prices/symbols.txt` on GitHub. Everything in this repo
+is public, so the symbol names (never your amounts) are visible.
+
+**Backup source:** an optional EODHD key (Prices → EODHD key) prices any symbol
+that neither of the above can. Free plan: 20 lookups a day, one year of history.
+
 ## Put it online for free (GitHub Pages)
 
 1. Create a new **public** repository on GitHub (Pages is free for public repos).

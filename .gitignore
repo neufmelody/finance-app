@@ -6,3 +6,6 @@ app/data/
 __pycache__/
 *.pyc
 .DS_Store
+
+# The nightly job publishes public market prices only
+!prices/nightly.csv

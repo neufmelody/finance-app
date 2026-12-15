@@ -100,6 +100,28 @@ with st.expander("Alpha Vantage key" + (" (saved)" if have_key else ""), expande
         live_prices.set_key("")
         st.rerun()
 
+have_eod = bool(live_prices.get_eodhd_key())
+with st.expander("EODHD key, a backup source" + (" (saved)" if have_eod else ""), expanded=False):
+    st.markdown(
+        "Optional. Used only for symbols that Alpha Vantage and the nightly job can't price. "
+        "Get a free key at [eodhd.com](https://eodhd.com/register), then paste it here. "
+        "It's saved only on this device (and in your backups). The free key allows "
+        "20 lookups a day and one year of history."
+    )
+    with st.form("eod_key"):
+        new_eod = st.text_input("Key", type="password", placeholder="Paste your EODHD key",
+                                key="eod_key_input")
+        if st.form_submit_button("Save EODHD key", type="primary"):
+            if new_eod.strip():
+                live_prices.set_eodhd_key(new_eod)
+                st.success("EODHD key saved on this device.")
+                st.rerun()
+            else:
+                st.warning("Paste a key first.")
+    if have_eod and st.button("Remove EODHD key from this device"):
+        live_prices.set_eodhd_key("")
+        st.rerun()
+
 auto_on = st.toggle("Update prices automatically when I open the app", value=live_prices.auto_enabled())
 if auto_on != live_prices.auto_enabled():
     live_prices.set_auto(auto_on)
@@ -109,10 +131,14 @@ auto_symbols = list(dict.fromkeys(
     needed + [s.strip().upper() for s in _extra_auto.split(",") if s.strip()]))
 c1, c2 = st.columns(2)
 with c1:
-    update_now = st.button("Update prices now", disabled=not (have_key and auto_symbols),
+    update_now = st.button("Update prices now", disabled=not auto_symbols,
                            help="Fetch the latest prices for your holdings now")
 with c2:
-    st.caption(f"Lookups used today: {live_prices.calls_used_today()} of {live_prices.DAILY_LIMIT}")
+    _used = f"Lookups used today: {live_prices.calls_used_today()} of {live_prices.DAILY_LIMIT}"
+    if have_eod:
+        _used += (f" (EODHD: {live_prices.calls_used_today('eodhd_calls')} "
+                  f"of {live_prices.EODHD_LIMIT})")
+    st.caption(_used)
 if update_now:
     with st.spinner(f"Getting prices for {len(auto_symbols)} symbols…"):
         rep = live_prices.refresh(auto_symbols, force=True)
@@ -124,8 +150,11 @@ rep = st.session_state.pop("price_report", None) or live_prices.last_report()
 if rep:
     if rep.get("updated"):
         st.success("Updated: " + ", ".join(rep["updated"]))
+    if rep.get("nightly"):
+        st.success("From the nightly job: " + ", ".join(rep["nightly"])
+                   + (f" (prices to {rep['nightly_latest']})" if rep.get("nightly_latest") else ""))
     if rep.get("limit"):
-        st.warning(rep["limit"] + " The rest will update tomorrow.")
+        st.warning(rep["limit"] + (" The rest will update tomorrow." if "used up" in rep["limit"] else ""))
     for sym, msg in (rep.get("errors") or {}).items():
         st.error(f"{sym}: {msg}")
 if not auto_symbols:
