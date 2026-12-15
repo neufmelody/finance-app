@@ -46,8 +46,9 @@ The code is public. Your data is not in it.
 ## Add it to your home screen
 
 - **iPhone (Safari):** open the link, tap **Share → Add to Home Screen**.
-- **Android (Chrome):** open the link, tap **⋮ → Add to Home screen** (or
-  **Install app**).
+- **Android (Chrome):** open the link in the Chrome app itself (not inside
+  another app), tap Chrome's **⋮ → Install**, then **Create shortcut**, then
+  **Add to Home screen**.
 - **Computer (Chrome/Edge):** click the install icon in the address bar.
 
 ## Good to know
