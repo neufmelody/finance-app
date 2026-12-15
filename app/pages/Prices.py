@@ -157,8 +157,12 @@ else:
         for s in symbols:
             prev = latest["Close"].get(s) if s in latest.index else None
             help_txt = f"Last saved {latest.loc[s, 'Date']}: {prev:,.4f}" if prev is not None else "No price saved yet"
+            # The key carries the saved price, so the box refills when a new price arrives
+            # (a fixed key would keep showing the value from before the update).
+            saved_on = latest.loc[s, "Date"] if prev is not None else ""
             new_vals[s] = st.number_input(s, min_value=0.0, value=float(prev or 0.0),
-                                          step=0.01, format="%.4f", help=help_txt, key=f"q_{s}")
+                                          step=0.01, format="%.4f", help=help_txt,
+                                          key=f"q_{s}_{saved_on}_{prev}")
         if st.form_submit_button("Save prices", type="primary"):
             rows = [{"Date": as_of, "Symbol": s, "Close": v} for s, v in new_vals.items() if v > 0]
             if rows:
