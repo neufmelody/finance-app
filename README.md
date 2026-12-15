@@ -28,9 +28,21 @@ the other.
 
 ## Prices
 
-Live Yahoo Finance prices can't be fetched from inside a browser. Use the
-**Prices** page instead: it lists the symbols your holdings need, lets you
-type today's prices, or paste a history as `Date,Symbol,Close` lines.
+Prices update by themselves from Alpha Vantage once you save a free key:
+
+1. Get a free key at https://www.alphavantage.co/support/#api-key.
+2. In the app, open **Prices → Alpha Vantage key**, paste it and tap **Save key**.
+   The key is saved only on that device (and inside your backup zip, so keep
+   the zip private). Never paste it into a chat or into this repository.
+3. Leave **Update prices automatically** on. Each symbol is looked up about
+   once a day when a page needs it, or tap **Update prices now**.
+
+The free plan allows 25 lookups a day. A new symbol uses two (daily and
+monthly), after that one a day. The last 100 days use daily closes; older
+history uses month-end closes. Prices are plain closes, not adjusted for
+dividends. Toronto symbols like `XEQT.TO` and exchange rates like `USDCAD=X`
+work as written. You can still type prices or paste `Date,Symbol,Close` lines
+on the same page.
 
 ## Put it online for free (GitHub Pages)
 
@@ -67,8 +79,8 @@ If you add or rename a `.py` file under `app/`, run
 
 ## What changed from v7
 
-- `yfinance` is replaced by `app/yfinance.py`, which reads the prices you
-  enter on the Prices page. Company info, holdings and dividend history in the
+- `yfinance` is replaced by `app/yfinance.py`, which reads saved prices and
+  fetches new ones from Alpha Vantage (`app/utils/live_prices.py`). Company info, holdings and dividend history in the
   Asset Deep Dive are empty.
 - New pages: **Prices** and **Backup**.
 - `utils/normalizer.py` was missing from v7 and was rewritten.

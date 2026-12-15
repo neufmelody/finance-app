@@ -15,6 +15,9 @@ Symbols use Yahoo's spelling (XEQT.TO for TSX listings, NVDA for US stocks,
 USDCAD=X for the US dollar rate). Between the dates you enter, the last price
 is held flat. Anything without prices comes back empty, and the pages already
 handle that (manual price box, 1.35 FX fallback).
+
+If an Alpha Vantage key is saved on the Prices page, prices are first brought
+up to date automatically (see utils/live_prices.py).
 """
 
 from __future__ import annotations
@@ -22,6 +25,12 @@ from __future__ import annotations
 import os
 
 import pandas as pd
+
+try:
+    from utils.live_prices import auto_refresh
+except Exception:  # pragma: no cover
+    def auto_refresh(_symbols):
+        return None
 
 PRICES_FILE = "data/prices.csv"
 _COLS = ["Open", "High", "Low", "Close", "Adj Close", "Volume"]
@@ -57,7 +66,9 @@ class Ticker:
         self.ticker = str(symbol).strip().upper()
 
     def history(self, period: str | None = None, start=None, end=None,
-                auto_adjust: bool = True, **_kwargs) -> pd.DataFrame:
+                auto_adjust: bool = True, _refresh: bool = True, **_kwargs) -> pd.DataFrame:
+        if _refresh:
+            auto_refresh([self.ticker])
         df = _load()
         df = df[df["Symbol"] == self.ticker]
         if df.empty:
@@ -101,7 +112,9 @@ def download(tickers, period: str = "1mo", start=None, end=None,
     if isinstance(tickers, str):
         tickers = tickers.replace(",", " ").split()
     tickers = [str(t) for t in tickers]
-    frames = {t: Ticker(t).history(period=period, start=start, end=end, auto_adjust=False)
+    auto_refresh(tickers)
+    frames = {t: Ticker(t).history(period=period, start=start, end=end, auto_adjust=False,
+                                   _refresh=False)
               for t in tickers}
     frames = {t: f for t, f in frames.items() if not f.empty}
     if not frames:

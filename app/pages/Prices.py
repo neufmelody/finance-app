@@ -1,10 +1,10 @@
 """
 pages/Prices.py  —  on-device edition (new page)
 
-Live market prices aren't available in the phone/browser edition, so you keep
-them here. They're saved to data/prices.csv on this device and used everywhere
-the app used to ask Yahoo Finance (holdings value, returns, benchmark charts,
-USD → CAD rate).
+Prices come from Alpha Vantage's free API (your own key, saved on this
+device), or you can type or paste them. They're saved to data/prices.csv on
+this device and used everywhere the app used to ask Yahoo Finance (holdings
+value, returns, benchmark charts, USD → CAD rate).
 """
 
 from __future__ import annotations
@@ -17,14 +17,15 @@ import pandas as pd
 import streamlit as st
 
 from config import PATHS
+from utils import live_prices
 
 PRICES = PATHS["prices"]
 
 st.header("💲 Prices")
 st.caption(
-    "This version of the app can't look up live prices, so enter them here. "
-    "Use Yahoo-style symbols: **XEQT.TO** for Canadian listings, **NVDA** for US stocks, "
-    "**USDCAD=X** for the US dollar rate. Prices stay on this device."
+    "Prices update by themselves from Alpha Vantage once your free key is saved below. "
+    "You can also type or paste them. Use Yahoo-style symbols: **XEQT.TO** for Canadian "
+    "listings, **NVDA** for US stocks, **USDCAD=X** for the US dollar rate."
 )
 
 
@@ -77,12 +78,68 @@ try:
 except Exception:
     pass
 
+# ── Automatic prices (Alpha Vantage) ─────────────────────────────────────────
+st.subheader("Automatic prices")
+have_key = bool(live_prices.get_key())
+with st.expander("Alpha Vantage key" + (" (saved)" if have_key else ""), expanded=not have_key):
+    st.markdown(
+        "Get a free key at [alphavantage.co](https://www.alphavantage.co/support/#api-key), "
+        "then paste it here. It's saved only on this device (and in your backups). "
+        "The free key allows 25 lookups a day, so each symbol is checked about once a day."
+    )
+    with st.form("av_key"):
+        new_key = st.text_input("Key", type="password", placeholder="Paste your key")
+        if st.form_submit_button("Save key", type="primary"):
+            if new_key.strip():
+                live_prices.set_key(new_key)
+                st.success("Key saved on this device.")
+                st.rerun()
+            else:
+                st.warning("Paste a key first.")
+    if have_key and st.button("Remove key from this device"):
+        live_prices.set_key("")
+        st.rerun()
+
+auto_on = st.toggle("Update prices automatically when I open the app", value=live_prices.auto_enabled())
+if auto_on != live_prices.auto_enabled():
+    live_prices.set_auto(auto_on)
+
+_extra_auto = st.session_state.get("extra_symbols", "")
+auto_symbols = list(dict.fromkeys(
+    needed + [s.strip().upper() for s in _extra_auto.split(",") if s.strip()]))
+c1, c2 = st.columns(2)
+with c1:
+    update_now = st.button("Update prices now", disabled=not (have_key and auto_symbols),
+                           help="Fetch the latest prices for your holdings now")
+with c2:
+    st.caption(f"Lookups used today: {live_prices.calls_used_today()} of {live_prices.DAILY_LIMIT}")
+if update_now:
+    with st.spinner(f"Getting prices for {len(auto_symbols)} symbols…"):
+        rep = live_prices.refresh(auto_symbols, force=True)
+    st.cache_data.clear()
+    st.session_state["price_report"] = rep
+    st.rerun()
+
+rep = st.session_state.pop("price_report", None) or live_prices.last_report()
+if rep:
+    if rep.get("updated"):
+        st.success("Updated: " + ", ".join(rep["updated"]))
+    if rep.get("limit"):
+        st.warning(rep["limit"] + " The rest will update tomorrow.")
+    for sym, msg in (rep.get("errors") or {}).items():
+        st.error(f"{sym}: {msg}")
+if not auto_symbols:
+    st.info("Restore your Wealthsimple activities on the Backup page so the app knows your symbols.")
+
+prices = load_prices()
+
 latest = (prices.sort_values("Date").groupby("Symbol").last()
           if not prices.empty else pd.DataFrame(columns=["Date", "Close"]))
 
 # ── Quick update ──────────────────────────────────────────────────────────────
-st.subheader("Update today's prices")
-extra = st.text_input("Other symbols (comma-separated, e.g. a benchmark like VFV.TO)", "")
+st.subheader("Type prices yourself")
+extra = st.text_input("Other symbols (comma-separated, e.g. a benchmark like VFV.TO)",
+                      key="extra_symbols")
 symbols = list(dict.fromkeys(needed + [s.strip().upper() for s in extra.split(",") if s.strip()]))
 if not symbols:
     st.info("Add your Wealthsimple activities export on the Backup page, or type symbols above.")
