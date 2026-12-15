@@ -54,9 +54,6 @@ now, open the repo's **Actions** tab → **Nightly prices** → **Run workflow**
 To add a symbol, edit `prices/symbols.txt` on GitHub. Everything in this repo
 is public, so the symbol names (never your amounts) are visible.
 
-**Backup source:** an optional EODHD key (Prices → EODHD key) prices any symbol
-that neither of the above can. Free plan: 20 lookups a day, one year of history.
-
 ## Put it online for free (GitHub Pages)
 
 1. Create a new **public** repository on GitHub (Pages is free for public repos).
