@@ -1,0 +1,8 @@
+# Never publish personal data
+data/
+app/data/
+*.csv
+*.zip
+__pycache__/
+*.pyc
+.DS_Store
